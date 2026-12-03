@@ -2,26 +2,23 @@
 
 This note describes the model, the training objective, the two augmentations, the two-stage training and the ensemble. Each mechanism is first written as an equation and then explained in words. All numbers quoted here are means over 20 held-out people (five folds of four people) on the 200 public test images, unless stated otherwise.
 
-## 1. Task and score
+## 1. Task
 
-A trial $x \in \mathbb{R}^{32 \times 120}$ is one second of electroencephalography (EEG) on 32 channels at 120 Hz, from 0.2 s before to 0.8 s after the onset of an image. The model returns a vector $p(x) \in \mathbb{R}^{1536}$.
+A trial $x \in \mathbb{R}^{32 \times 120}$ is one second of electroencephalography (EEG) on 32 channels at 120 Hz, around the onset of an image. The model returns a vector $p(x) \in \mathbb{R}^{1536}$.
 
-Every image $m$ has a fixed target vector $g_m$ computed by the organizers from DINOv2-giant. In release 0.4.0 of their loader, the target is the mean over tokens of the layer at two thirds of the depth of the network, for images of side 518.
-
-For a person $s$ and an image $m$ seen $n$ times, the score first averages the predictions and then ranks the gallery:
+Every image $m$ has a fixed target vector $g_m$, computed with DINOv2-giant by the loader of the organizers. The viewed image is retrieved by ranking the candidate images by cosine similarity:
 
 ```math
-\bar p_{s,m} = \frac{1}{n} \sum_{i \,:\, s_i = s,\; m_i = m} p(x_i), \qquad
-\text{rank of } m = \#\Big\{ j : \cos(\bar p_{s,m},\, g_j) > \cos(\bar p_{s,m},\, g_m) \Big\} . \tag{1}
+\text{rank of } m = \#\Big\{ j : \cos\big(p(x),\, g_j\big) > \cos\big(p(x),\, g_m\big) \Big\} . \tag{1}
 ```
 
-The query counts as correct when this rank is below five. The score is the share of correct queries.
+A query is correct when this rank is below five (top-5). The official scoring rules are on the [competition page](https://neural-interfaces26.github.io/).
 
-Two consequences follow from equation (1). Only the direction of the output matters, so all models are trained with cosine similarities. And the predictions of several presentations are added before the ranking, so the output of every trial is given unit length, which gives each presentation the same weight.
+Only the direction of the output matters in equation (1), so all models are trained with cosine similarities. The output of every trial is also given unit length, so that when the predictions of several trials are averaged, each trial has the same weight.
 
 ## 2. From a trial to the input of the encoder
 
-The loader of the organizers delivers trials that are already preprocessed. In release 0.4.0 the signal is filtered between 0.1 and 75 Hz with notch filters at 50 and 60 Hz, resampled to 120 Hz, corrected with the 0.2 s before the image as baseline, scaled per channel with a robust scaler and limited to the interval from -20 to 20. The encoder was pretrained on signals at 200 Hz in units of 0.1 mV. The trial is therefore resampled and rescaled:
+The loader of the organizers delivers trials that are already preprocessed and scaled per channel with a robust scaler. The encoder was pretrained on signals at 200 Hz in units of 0.1 mV. The trial is therefore resampled and rescaled:
 
 ```math
 \tilde x = 0.1349 \cdot R_{120 \rightarrow 200}(x) \in \mathbb{R}^{32 \times 200} . \tag{2}
@@ -132,21 +129,13 @@ Effect: 0.0784 becomes 0.0802 for one presentation, and 0.2473 becomes 0.2658 wh
 
 ## 8. Start from a model trained on THINGS-EEG2
 
-THINGS-EEG2 shows the same images to 10 other people with a research cap of 63 electrodes. Its montage contains the 32 electrodes of the headset.
+THINGS-EEG2 has 10 other people, recorded with a research cap of 63 electrodes that include the 32 electrodes of the headset.
 
 **Stage one.** The same network is trained on THINGS-EEG2, on these 32 electrodes selected by name and on the same window of 120 samples. Since the electrodes and the window are the same, the complete network, encoder and head, can be reused.
 
 **Stage two.** The training on Alljoined-1.6M starts from the stage-one weights instead of the published LaBraM weights. Everything else is unchanged.
 
-The benefit depends on the augmentation:
-
-| Recipe of stage two | usual start | THINGS-EEG2 start |
-|---|---|---|
-| no augmentation | 0.0757 | 0.0703 |
-| person transport | 0.0784 | 0.0788 |
-| person transport and blending | 0.0802 | 0.0832 |
-
-Without augmentation the start lowers the score among 200 images. With person transport alone, the model started from THINGS-EEG2 is best after five epochs (0.0814) and ends at 0.0788, because it specializes on its 16 training people. With both augmentations it is at 0.0766 after the first epoch and at 0.0832 at the end: the gain is kept, and this is the best single model. In the gallery of 16,740 images the start helps in all three rows (top-50 with one presentation: 0.0086 to 0.0087, 0.0088 to 0.0103, 0.0092 to 0.0104).
+Six of the eleven models of the submission use this start.
 
 ## 9. Ensemble
 
@@ -158,12 +147,10 @@ p(x) = \frac{\sum_{k=1}^{K} z^{(k)}(x)}{\big\lVert \sum_{k=1}^{K} z^{(k)}(x) \bi
 
 No weights are fitted and nothing is estimated on the test trials: each trial is predicted alone, which respects the rule that no state is kept between calls.
 
-The eleven models are two runs for each of five recipes (both augmentations, person transport alone, each with both starts, and the loss of equation (6) without augmentation from the THINGS-EEG2 start) and one run of the contrast of equation (4) alone. On held-out people, an ensemble with one model per recipe reaches 0.0862 with one presentation, against 0.0832 for the best single model.
+The eleven models are two runs for each of five recipes (both augmentations, person transport alone, each with both starts, and the loss of equation (6) without augmentation from the THINGS-EEG2 start) and one run of the contrast of equation (4) alone.
 
 ## 10. Evaluation on held-out people
 
-The 20 people of Alljoined-1.6M are split into five folds of four. A model is trained on the training images of 16 people and predicts the trials of the 200 test images for the four others. No image and no person of a query has been seen by the model that answers it.
+The 20 people of Alljoined-1.6M are split into five folds of four. A model is trained on the training images of 16 people and predicts the trials of the 200 test images for the four others. The people of a query are never seen in training, and the 200 test images are not part of the Alljoined-1.6M training data.
 
-A query is built from the presentations of one image to one person, as in equation (1), in three ways: one presentation, two presentations (random disjoint pairs, at most 40 pairs for one person and one image) and all presentations. The same queries are ranked in two galleries: the 200 test images (top-1 and top-5) and all 16,740 public images (top-5 and top-50). The accuracy is computed for each person and then averaged over the 20 people.
-
-The second gallery matters because the sealed gallery is large. A change that helps among 200 images but not among 16,740 images was not kept.
+A query is one trial, or the average prediction of all trials of one image for one person. It is ranked among the 200 test images, and the accuracy is computed for each person and then averaged over the 20 people.
