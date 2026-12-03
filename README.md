@@ -4,7 +4,7 @@ This repository holds the code of a solution to Track 1 (EEG-to-Image) of the
 [EEG/EMG Foundation Challenge 2026](https://neural-interfaces26.github.io/).
 One EEG trial recorded while a person looks at an image is mapped to the embedding space of DINOv2-giant, and the viewed image is found by ranking a gallery of candidate images.
 
-The final score of the submission on the sealed test set is **0.001125** (top-5 retrieval accuracy, new people and new images).
+The final score of the submission on the sealed test set is **0.001125** (top-5 retrieval accuracy, new people and new images). The official task and evaluation rules are on the [competition page](https://neural-interfaces26.github.io/).
 
 ```mermaid
 flowchart LR
@@ -19,13 +19,10 @@ flowchart LR
 
 | Item | Description |
 |---|---|
-| Input | one EEG trial, 32 channels of a consumer headset, 120 samples at 120 Hz (from 0.2 s before to 0.8 s after image onset) |
+| Input | one EEG trial: 32 channels of a consumer headset, 1 s at 120 Hz |
 | Output | a vector of 1536 values in the feature space of DINOv2-giant |
-| Score | for each person and each image, the predictions of all presentations are averaged, then compared by cosine similarity with the gallery; a query is correct when the viewed image is among the five most similar candidates |
-| Sealed test set | people and images that are absent from all public data |
-
-The public data of the same headset is Alljoined-1.6M (20 people, 16,540 training images and 200 test images).
-The sealed gallery is much larger than the public one. Its size is not published; the granularity of the leaderboard scores points to several tens of thousands of candidate images, so the chance level is close to 0.0001.
+| Score | top-5 retrieval accuracy among a gallery of candidate images |
+| Training data | Alljoined-1.6M (20 people, same headset), and THINGS-EEG2 for a first training stage |
 
 ## Method
 
@@ -35,7 +32,7 @@ The details and the equations are in [docs/method.md](docs/method.md). In short:
 2. **Loss.** A contrast between the trials and the images of the batch, plus a cosine term that pulls the output towards the image target after the mean target has been removed.
 3. **Person transport.** The spatial covariance of a trial is moved towards the covariance of another training person by an optimal transport map, which imitates recordings of more people. A shift of one or two samples in time is applied together with it.
 4. **Same-image blending.** A trial is blended with another trial of the same image, from any training person.
-5. **Start from THINGS-EEG2.** The network is first trained on THINGS-EEG2 (10 other people, research cap, same images), restricted to the 32 electrodes of the headset, and then on Alljoined-1.6M.
+5. **Start from THINGS-EEG2.** The network is first trained on THINGS-EEG2 (10 other people, research EEG cap), restricted to the 32 electrodes of the headset, and then on Alljoined-1.6M.
 6. **Ensemble.** The unit outputs of eleven models are averaged.
 
 The eleven models of the submission (`configs/ensemble.json`):
@@ -55,22 +52,16 @@ Every model is trained on all 20 people of Alljoined-1.6M for the submission.
 
 **Sealed test set.** 0.001125, the score that counts for the final ranking.
 
-**Held-out people of the public data.** The 20 people are split into 5 folds of 4. Each model is trained on 16 people and scored on the 4 others, on the 200 test images, which are never used for training. The values below are means over the 20 people.
+**Held-out people of the public data.** The 20 people are split into 5 folds of 4. Each model is trained on 16 people and scored on the 4 others, on the 200 public test images, which are never used for training. Top-5 accuracy among these 200 images (chance 0.025), mean over the 20 people:
 
-| Model | top-5 of 200, one presentation | two presentations | all presentations | top-50 of 16,740, one presentation |
-|---|---|---|---|---|
-| `contrast_run1` | 0.07471 | 0.09809 | 0.23025 | 0.00875 |
-| `centered_run1` (reference, not in the ensemble) | 0.07565 | 0.09785 | 0.24475 | 0.00857 |
-| `transport_run1` | 0.07835 | 0.10378 | 0.24725 | 0.00876 |
-| `blend_run1` | 0.08018 | 0.10641 | 0.26575 | 0.00920 |
-| `centered_things_run1` | 0.07025 | 0.09278 | 0.22575 | 0.00872 |
-| `transport_things_run1` | 0.07875 | 0.10481 | 0.23875 | 0.01029 |
-| `blend_things_run1` | 0.08319 | 0.11060 | 0.26075 | 0.01040 |
-| ensemble of seven fold models | 0.08621 | 0.11548 | 0.26150 | 0.01102 |
+| Model | one trial | all trials of the image, averaged |
+|---|---|---|
+| `contrast_run1` | 0.07471 | 0.23025 |
+| `centered_run1` (reference, not in the ensemble) | 0.07565 | 0.24475 |
+| `transport_run1` | 0.07835 | 0.24725 |
+| `blend_run1` | 0.08018 | 0.26575 |
 
-Chance is 0.025 for the first three columns and 0.0030 for the last one. The last column ranks the same queries against all 16,740 public images, which is closer to the sealed setting. The last row stands in for the submitted file on held-out people: one fold model for each of the six recipes of the submission, and a second one for `centered_things`.
-
-These values were measured during the competition, before the code was reorganized into this repository.
+The sealed test set uses other people, other images and another gallery, so its score cannot be compared directly with this table. These values were measured during the competition, before the code was reorganized into this repository.
 
 
 
@@ -118,7 +109,7 @@ Each export folder holds:
 | `targets_dinov2_giant.npy` | one target vector per image index |
 | `meta.json` | channel names and sampling rate |
 
-For Alljoined-1.6M the export used in this project has 1,335,775 trials of the 16,540 training images and 324,295 trials of the 200 test images (about 13 GB). Training loads all trials into memory, so about 16 GB of memory are needed for this dataset.
+The Alljoined-1.6M export takes about 13 GB. Training loads it into memory, so about 16 GB of memory are needed.
 
 ## Training
 
@@ -146,7 +137,7 @@ python -m eeg_retrieval.evaluate --data data/alljoined --predictions checkpoints
                centered_things_run1 centered_things_run2 transport_things_run1 blend_things_run1
 ```
 
-`--mode folds` trains the five folds of every model that has `"folds": true` in its configuration and saves the predictions for the held-out people. These are 40 runs of about 50 minutes each on one T4. `evaluate` prints the table of the Results section, one row for each model and one for the ensemble.
+`--mode folds` trains the five folds of every model that has `"folds": true` in its configuration and saves the predictions for the held-out people. `evaluate` prints the held-out scores of each model and of the ensemble.
 
 ## Submission file
 
@@ -171,8 +162,6 @@ The command also runs the checks of `eeg_retrieval.check`: the same output on a 
 ```bash
 python -m eeg_retrieval.check --submission submission.zip --data data/alljoined
 ```
-
-For the submitted file (11 models, 183 MB) this check gave a top-5 of 0.4418 on the 200 public test images with all presentations (the 20 people are seen in training here) and 4.1 minutes for 100,000 trials on one T4.
 
 
 
